@@ -470,6 +470,43 @@
         .door-wrap.is-opened .door-inside {
             border-left: 4px solid rgba(251, 191, 36, 0.85);
         }
+        /* Carte animée du vainqueur du jour (ou égalité) sur les cases révélées */
+        @keyframes winnerCardShimmer {
+            0%, 100% {
+                box-shadow: inset 0 0 18px rgba(251, 191, 36, 0.28), 0 0 10px rgba(251, 191, 36, 0.18);
+                border-color: rgba(251, 191, 36, 0.65);
+            }
+            50% {
+                box-shadow: inset 0 0 28px rgba(251, 191, 36, 0.52), 0 0 22px rgba(251, 191, 36, 0.45);
+                border-color: rgba(253, 224, 71, 0.98);
+            }
+        }
+        @keyframes winnerTrophyFloat {
+            0%, 100% { transform: translateY(0) scale(1); }
+            50% { transform: translateY(-3px) scale(1.08); }
+        }
+        .door-wrap.has-winner .door-inside {
+            background: radial-gradient(circle at 50% 25%, rgba(251, 191, 36, 0.42), rgba(15, 23, 42, 0.97) 78%);
+            animation: winnerCardShimmer 2.8s ease-in-out infinite;
+        }
+        .door-winner-icons {
+            font-size: 1.38rem;
+            line-height: 1.1;
+            display: inline-block;
+            animation: winnerTrophyFloat 2.2s ease-in-out infinite;
+            filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.5));
+        }
+        .door-winner-label {
+            font-size: 0.67rem;
+            font-weight: 800;
+            color: #fef3c7;
+            line-height: 1.15;
+            max-width: 100%;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
         @keyframes insideGlow {
             0% { transform: scale(0.92); filter: brightness(0.9); }
             55% { transform: scale(1.04); filter: brightness(1.35); box-shadow: inset 0 0 28px rgba(251, 191, 36, 0.65), 0 0 20px rgba(251, 191, 36, 0.4); }
@@ -1006,6 +1043,42 @@
             color: #fff;
         }
 
+        /* Bannière animée Vainqueur(s) du jour dans la modale révélée */
+        @keyframes modalWinnerPop {
+            0% { opacity: 0; transform: translateY(-8px) scale(0.96); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .day-winner-banner {
+            background: linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(245, 158, 11, 0.14));
+            border: 1px solid rgba(251, 191, 36, 0.72);
+            border-radius: 14px;
+            padding: 12px 14px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            box-shadow: 0 8px 22px rgba(245, 158, 11, 0.22);
+            animation: modalWinnerPop 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .day-winner-trophy {
+            font-size: 1.9rem;
+            line-height: 1;
+            flex-shrink: 0;
+            animation: winnerTrophyFloat 2.2s ease-in-out infinite;
+        }
+        .day-winner-kicker {
+            font-size: 0.72rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #fde68a;
+        }
+        .day-winner-names {
+            font-size: 0.96rem;
+            font-weight: 900;
+            color: #fff;
+            margin-top: 2px;
+        }
+
         /* Bloc réponses reçues (Organisateur ou révélé) */
         .subs-list {
             display: flex;
@@ -1372,6 +1445,7 @@
 
             <!-- Réponse officielle (visible uniquement quand révélée) -->
             <div id="m-official-box" class="official-answer hidden">
+                <div id="m-day-winner-banner" class="day-winner-banner hidden" style="margin-bottom:10px;"></div>
                 <h4>✅ Réponse officielle</h4>
                 <p id="m-official-text"></p>
                 <img id="m-answer-photo" class="answer-photo hidden" src="" alt="Photo d'origine (non zoomée)">
@@ -1827,6 +1901,29 @@
         /* =========================================================
            3. RENDU DU PODIUM, DE LA GRILLE 3D & DU PANNEAU ORG
            ========================================================= */
+        function getCaseWinners(c) {
+            const subs = c.submissions || {};
+            let bestPts = 0;
+            const scored = [];
+
+            state.teams.forEach((t) => {
+                const sub = subs[String(t.id)];
+                if (sub && sub.validated) {
+                    const pts = Number(sub.pointsAwarded || 0);
+                    if (pts > 0) {
+                        scored.push({ team: t, pts });
+                        if (pts > bestPts) bestPts = pts;
+                    }
+                }
+            });
+
+            if (bestPts <= 0) {
+                return { winners: [], bestPts: 0 };
+            }
+            const winners = scored.filter(s => s.pts === bestPts).map(s => s.team);
+            return { winners, bestPts };
+        }
+
         function renderPodiumInto(containerId) {
             const el = document.getElementById(containerId);
             if (!el) return;
@@ -1874,24 +1971,49 @@
                 const isPermOpen = c.revealed;
                 const isAnimOpen = openingDoorDay === c.day;
                 const isOpened = isPermOpen || isAnimOpen;
+                const { winners } = c.revealed ? getCaseWinners(c) : { winners: [] };
 
                 const classes = [
                     'door-wrap',
                     c.isFriday ? 'friday' : '',
                     canOpen ? 'clickable' : 'locked',
                     isOpened ? 'is-opened' : '',
-                    isAnimOpen ? 'is-opening' : ''
+                    isAnimOpen ? 'is-opening' : '',
+                    c.revealed && winners.length > 0 ? 'has-winner' : ''
                 ].filter(Boolean).join(' ');
 
-                const insideIcon = c.revealed ? '✅' : (c.isFriday ? '🌟' : '🎁');
-                const insideCta = c.revealed ? 'Voir réponse' : 'Ouvrir le défi';
+                let insideContentHtml;
+                if (c.revealed && winners.length > 0) {
+                    const iconsStr = winners.map(w => w.icon).join(' ');
+                    const titleStr = winners.length === 1
+                        ? esc(winners[0].name)
+                        : (winners.length === 3 ? 'Égalité à 3 !' : `Égalité (${winners.length})`);
+                    insideContentHtml = `
+                        <div class="door-inside-day">Jour ${c.day}</div>
+                        <div class="door-winner-icons">🏆 ${iconsStr}</div>
+                        <div class="door-winner-label">${titleStr}</div>
+                        <div class="door-inside-cta">Voir réponse</div>
+                    `;
+                } else if (c.revealed) {
+                    insideContentHtml = `
+                        <div class="door-inside-day">Jour ${c.day}</div>
+                        <div class="door-inside-icon">✅</div>
+                        <div class="door-winner-label" style="color:#cbd5e1;">0 pt marqué</div>
+                        <div class="door-inside-cta">Voir réponse</div>
+                    `;
+                } else {
+                    const insideIcon = c.isFriday ? '🌟' : '🎁';
+                    insideContentHtml = `
+                        <div class="door-inside-day">Jour ${c.day}</div>
+                        <div class="door-inside-icon">${insideIcon}</div>
+                        <div class="door-inside-cta">Ouvrir le défi</div>
+                    `;
+                }
 
                 return `
                     <div id="door-${c.day}" class="${classes}" onclick="onDoorClick(${c.day})">
                         <div class="door-inside">
-                            <div class="door-inside-day">Jour ${c.day}</div>
-                            <div class="door-inside-icon">${insideIcon}</div>
-                            <div class="door-inside-cta">${insideCta}</div>
+                            ${insideContentHtml}
                         </div>
                         <div class="door-flap">
                             <div class="door-front">
@@ -2133,12 +2255,41 @@
 
             // Réponse officielle (visible uniquement si révélée)
             const offBox = document.getElementById('m-official-box');
+            const winnerBanner = document.getElementById('m-day-winner-banner');
             const ansPhotoEl = document.getElementById('m-answer-photo');
             const ansAudioBox = document.getElementById('m-answer-audio-box');
 
             if (c.revealed) {
                 offBox.classList.remove('hidden');
                 document.getElementById('m-official-text').textContent = c.answer;
+
+                const { winners, bestPts } = getCaseWinners(c);
+                if (winners.length > 0) {
+                    winnerBanner.classList.remove('hidden');
+                    const ptsTxt = `+${bestPts} pt${bestPts > 1 ? 's' : ''}`;
+                    if (winners.length === 1) {
+                        const w = winners[0];
+                        winnerBanner.innerHTML = `
+                            <div class="day-winner-trophy">🏆</div>
+                            <div>
+                                <div class="day-winner-kicker">Équipe gagnante du jour (${ptsTxt})</div>
+                                <div class="day-winner-names">${w.icon} ${esc(w.name)}</div>
+                            </div>
+                        `;
+                    } else {
+                        const namesStr = winners.map(w => `${w.icon} ${esc(w.name)}`).join(' • ');
+                        winnerBanner.innerHTML = `
+                            <div class="day-winner-trophy">🤝</div>
+                            <div>
+                                <div class="day-winner-kicker">Égalité en tête du jour (${ptsTxt})</div>
+                                <div class="day-winner-names">${namesStr}</div>
+                            </div>
+                        `;
+                    }
+                } else {
+                    winnerBanner.classList.add('hidden');
+                    winnerBanner.innerHTML = '';
+                }
 
                 if (c.answerPhoto) {
                     ansPhotoEl.src = c.answerPhoto;
@@ -2401,7 +2552,16 @@
             const c = state.cases[activeCaseDay - 1];
             c.revealed = !c.revealed;
             if (c.revealed) {
-                addHistory(`✨ Réponse officielle de la Case ${c.day} dévoilée !`);
+                const { winners } = getCaseWinners(c);
+                if (winners.length === 1) {
+                    addHistory(`✨ Réponse de la Case ${c.day} dévoilée — Victoire de ${winners[0].icon} ${winners[0].name} !`);
+                    launchConfetti();
+                } else if (winners.length > 1) {
+                    addHistory(`✨ Réponse de la Case ${c.day} dévoilée — Égalité (${winners.map(w => w.name).join(', ')}) !`);
+                    launchConfetti();
+                } else {
+                    addHistory(`✨ Réponse officielle de la Case ${c.day} dévoilée !`);
+                }
             }
             persistState(c.day);
             renderAll();
