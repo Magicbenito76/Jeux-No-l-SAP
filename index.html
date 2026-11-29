@@ -1309,7 +1309,7 @@
                         Calendrier de l'Avent — Défi de Noël
                         <span class="pill-site">Rouen ↔ Caen</span>
                     </h1>
-                    <p class="brand-sub">15 défis du 30 Nov au 18 Déc • +1 pt par bonne réponse • <strong>★ Vendredi ×2 ★</strong></p>
+                    <p class="brand-sub">15 défis du 30 Nov au 18 Déc • +1 pt (standard) • <strong>Barème variable (Estimations, Vrai/Faux &amp; Vendredis ★)</strong></p>
                 </div>
             </div>
             <div class="header-actions">
@@ -1372,7 +1372,8 @@
             <div class="section-title">
                 <h2>🎁 Les 15 cases de l'Avent</h2>
                 <div class="cal-legend">
-                    <span class="tag">Lun–Jeu : +1 pt</span>
+                    <span class="tag">Standard : +1 pt</span>
+                    <span class="tag">🎯 Estimation &amp; Vrai/Faux : + de 1 pt</span>
                     <span class="tag tag-gold">★ Vendredi : POINTS ×2 ★</span>
                 </div>
             </div>
@@ -1393,10 +1394,8 @@
                 <button class="modal-close" onclick="closeCaseModal()" aria-label="Fermer">✕</button>
             </div>
 
-            <!-- Bandeau spécial Vendredi x2 -->
-            <div id="m-friday-banner" class="friday-banner hidden">
-                ★ JOURNÉE BONUS VENDREDI : chaque bonne réponse rapporte +2 POINTS (×2) ! ★
-            </div>
+            <!-- Bandeau spécial barème (Vendredi x2, Estimation, Vrai/Faux ou personnalisé) -->
+            <div id="m-friday-banner" class="friday-banner hidden"></div>
 
             <!-- Énoncé & Photo question -->
             <div class="challenge-card">
@@ -1471,6 +1470,10 @@
                     <div>
                         <label class="field-label" for="edit-cat">Catégorie</label>
                         <input id="edit-cat" class="input" type="text">
+                    </div>
+                    <div>
+                        <label class="field-label" for="edit-points-info">🏅 Barème affiché sur la case (laisser vide = détection auto)</label>
+                        <input id="edit-points-info" class="input" type="text" placeholder="Ex : Jusqu'à 4 pts (1 pt par bonne réponse) ou +2 pts (plus proche)">
                     </div>
                     <div>
                         <label class="field-label" for="edit-prompt">Énoncé du défi</label>
@@ -1649,6 +1652,7 @@
                 dateLabel: DATES_LABELS[idx],
                 isFriday: (idx + 1) % 5 === 0,
                 category: item.cat,
+                pointsInfo: "",
                 prompt: item.prompt,
                 answer: item.answer,
                 questionPhoto: "",
@@ -1677,6 +1681,77 @@
                     { time: nowLabel(), text: "🎄 Lancement du Calendrier de l'Avent (Rouen ↔ Caen) ! La Case 1 est ouverte." }
                 ]
             };
+        }
+
+        function getCaseScoringMeta(c) {
+            const custom = (c.pointsInfo || '').trim();
+            const cat = (c.category || '').toLowerCase();
+            const isEst = /estim|juste\s*prix/.test(cat);
+            const isVf  = /vrai\s*[\/\-]?\s*faux/.test(cat);
+
+            if (custom) {
+                return {
+                    shortLabel: custom,
+                    bannerText: `🏅 BARÈME SPÉCIAL : ${custom}`
+                };
+            }
+            if (c.isFriday && isEst) {
+                return {
+                    shortLabel: 'Estimation + Vendredi ×2 (plusieurs pts en jeu)',
+                    bannerText: '★ ESTIMATION + BONUS VENDREDI ×2 : plusieurs points sont en jeu sur ce défi ! ★'
+                };
+            }
+            if (c.isFriday && isVf) {
+                return {
+                    shortLabel: 'Vrai/Faux + Vendredi ×2 (plusieurs pts en jeu)',
+                    bannerText: '★ VRAI / FAUX + BONUS VENDREDI ×2 : plusieurs points sont en jeu sur ce défi ! ★'
+                };
+            }
+            if (c.isFriday) {
+                return {
+                    shortLabel: '+2 pts (Vendredi ×2)',
+                    bannerText: '★ JOURNÉE BONUS VENDREDI : les points sont doublés (×2) sur ce défi ! ★'
+                };
+            }
+            if (isEst) {
+                return {
+                    shortLabel: 'Estimation — Plusieurs pts en jeu',
+                    bannerText: '🎯 DÉFI ESTIMATION : plusieurs points sont en jeu selon votre précision !'
+                };
+            }
+            if (isVf) {
+                return {
+                    shortLabel: 'Vrai / Faux — Plusieurs pts en jeu',
+                    bannerText: '⚡ DÉFI VRAI / FAUX : plusieurs points sont en jeu sur cette série !'
+                };
+            }
+            return {
+                shortLabel: '+1 pt',
+                bannerText: ''
+            };
+        }
+
+        function getCaseWinners(c) {
+            const subs = c.submissions || {};
+            let bestPts = 0;
+            const scored = [];
+
+            state.teams.forEach((t) => {
+                const sub = subs[String(t.id)];
+                if (sub && sub.validated) {
+                    const pts = Number(sub.pointsAwarded || 0);
+                    if (pts > 0) {
+                        scored.push({ team: t, pts });
+                        if (pts > bestPts) bestPts = pts;
+                    }
+                }
+            });
+
+            if (bestPts <= 0) {
+                return { winners: [], bestPts: 0 };
+            }
+            const winners = scored.filter(s => s.pts === bestPts).map(s => s.team);
+            return { winners, bestPts };
         }
 
         /* =========================================================
@@ -1901,29 +1976,6 @@
         /* =========================================================
            3. RENDU DU PODIUM, DE LA GRILLE 3D & DU PANNEAU ORG
            ========================================================= */
-        function getCaseWinners(c) {
-            const subs = c.submissions || {};
-            let bestPts = 0;
-            const scored = [];
-
-            state.teams.forEach((t) => {
-                const sub = subs[String(t.id)];
-                if (sub && sub.validated) {
-                    const pts = Number(sub.pointsAwarded || 0);
-                    if (pts > 0) {
-                        scored.push({ team: t, pts });
-                        if (pts > bestPts) bestPts = pts;
-                    }
-                }
-            });
-
-            if (bestPts <= 0) {
-                return { winners: [], bestPts: 0 };
-            }
-            const winners = scored.filter(s => s.pts === bestPts).map(s => s.team);
-            return { winners, bestPts };
-        }
-
         function renderPodiumInto(containerId) {
             const el = document.getElementById(containerId);
             if (!el) return;
@@ -1973,6 +2025,7 @@
                 const isOpened = isPermOpen || isAnimOpen;
                 const { winners } = c.revealed ? getCaseWinners(c) : { winners: [] };
 
+                // Seules les cases Vendredi (x2) sont en surbrillance dorée sur la grille
                 const classes = [
                     'door-wrap',
                     c.isFriday ? 'friday' : '',
@@ -2169,12 +2222,18 @@
             const c = state.cases[day - 1];
             if (!c) return;
 
-            const ptsLabel = c.isFriday ? '+2 pts (Vendredi ×2)' : '+1 pt';
+            const scoring = getCaseScoringMeta(c);
             document.getElementById('m-title').textContent = `🎁 Case ${c.day} — ${c.dateLabel}`;
-            document.getElementById('m-subtitle').textContent = `${ptsLabel} • ${c.unlocked ? 'Ouverte' : 'Fermée (aperçu organisateur)'}`;
+            document.getElementById('m-subtitle').textContent = `${scoring.shortLabel} • ${c.unlocked ? 'Ouverte' : 'Fermée (aperçu organisateur)'}`;
 
             const friBanner = document.getElementById('m-friday-banner');
-            friBanner.classList.toggle('hidden', !c.isFriday);
+            if (scoring.bannerText) {
+                friBanner.textContent = scoring.bannerText;
+                friBanner.classList.remove('hidden');
+            } else {
+                friBanner.textContent = '';
+                friBanner.classList.add('hidden');
+            }
 
             document.getElementById('m-category').textContent = c.category;
             document.getElementById('m-prompt').textContent = c.prompt;
@@ -2391,6 +2450,7 @@
         function syncEditFields(c) {
             const activeId = document.activeElement ? document.activeElement.id : '';
             if (activeId !== 'edit-cat') document.getElementById('edit-cat').value = c.category;
+            if (activeId !== 'edit-points-info') document.getElementById('edit-points-info').value = c.pointsInfo || '';
             if (activeId !== 'edit-prompt') document.getElementById('edit-prompt').value = c.prompt;
             if (activeId !== 'edit-answer') document.getElementById('edit-answer').value = c.answer;
             if (activeId !== 'edit-answer-audio-url') document.getElementById('edit-answer-audio-url').value = c.answerAudioUrl || '';
@@ -2651,6 +2711,7 @@
             if (activeCaseDay === null) return;
             const c = state.cases[activeCaseDay - 1];
             c.category = document.getElementById('edit-cat').value.trim() || c.category;
+            c.pointsInfo = document.getElementById('edit-points-info').value.trim();
             c.prompt = document.getElementById('edit-prompt').value.trim() || c.prompt;
             c.answer = document.getElementById('edit-answer').value.trim() || c.answer;
             c.questionAudioLimit = Number(document.getElementById('edit-audio-limit').value) || 5;
