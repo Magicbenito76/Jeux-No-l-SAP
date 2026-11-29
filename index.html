@@ -1040,7 +1040,24 @@
         .sub-item-actions {
             display: flex;
             flex-wrap: wrap;
+            align-items: center;
             gap: 6px;
+        }
+        .pts-input {
+            width: 68px;
+            padding: 5px 8px;
+            border-radius: 9px;
+            border: 1px solid rgba(251, 191, 36, 0.55);
+            background: rgba(10, 16, 34, 0.92);
+            color: #fde68a;
+            font-size: 0.84rem;
+            font-weight: 800;
+            text-align: center;
+            font-family: inherit;
+        }
+        .pts-input:focus {
+            outline: none;
+            border-color: var(--gold);
         }
 
         /* Blocs photo dans l'éditeur organisateur */
@@ -1929,9 +1946,9 @@
                         <div>
                             <label class="field-label">Score manuel</label>
                             <div class="score-ctrl">
-                                <button class="btn btn-sm" onclick="adjustManualScore(${i}, -1)">-1</button>
+                                <button class="btn btn-sm" onclick="adjustManualScore(${i}, -0.5)">-0.5</button>
                                 <span class="score-val">${t.score}</span>
-                                <button class="btn btn-green btn-sm" onclick="adjustManualScore(${i}, 1)">+1</button>
+                                <button class="btn btn-green btn-sm" onclick="adjustManualScore(${i}, 0.5)">+0.5</button>
                             </div>
                         </div>
                         <div class="org-team-members">
@@ -2155,7 +2172,7 @@
             const subsList = document.getElementById('m-subs-list');
             if (isOrg || c.revealed) {
                 subsSec.classList.remove('hidden');
-                const pts = c.isFriday ? 2 : 1;
+                const defaultPts = c.isFriday ? 2 : 1;
                 subsList.innerHTML = state.teams.map((t) => {
                     const sub = subs[String(t.id)];
                     if (!sub) {
@@ -2168,15 +2185,27 @@
                             </div>
                         `;
                     }
-                    const statusBadge = sub.validated
-                        ? `<span style="color:#6ee7b7;">✅ Validé (+${sub.pointsAwarded || pts} pt${(sub.pointsAwarded || pts) > 1 ? 's' : ''})</span>`
-                        : `<span style="color:#fde68a;">⏳ En attente de validation</span>`;
+                    const awarded = Number(sub.pointsAwarded ?? defaultPts);
+                    const inputVal = sub.validated ? awarded : defaultPts;
+
+                    let statusBadge;
+                    if (sub.validated) {
+                        statusBadge = awarded > 0
+                            ? `<span style="color:#6ee7b7;">✅ Validé (+${awarded} pt${awarded > 1 ? 's' : ''})</span>`
+                            : `<span style="color:#fda4af;">❌ Validé (0 pt)</span>`;
+                    } else {
+                        statusBadge = `<span style="color:#fde68a;">⏳ En attente de validation</span>`;
+                    }
 
                     const orgBtns = isOrg ? `
                         <div class="sub-item-actions">
-                            <button class="btn btn-sm ${sub.validated ? 'btn-red' : 'btn-green'}" onclick="toggleValidateSub(${t.id})">
-                                ${sub.validated ? `↩️ Retirer +${sub.pointsAwarded || pts} pt${(sub.pointsAwarded || pts) > 1 ? 's' : ''}` : `✅ Bonne réponse (+${pts} pt${pts > 1 ? 's' : ''})`}
+                            <label for="pts-input-${t.id}" style="font-size:0.76rem; color:var(--muted); font-weight:700;">Points :</label>
+                            <input id="pts-input-${t.id}" class="pts-input" type="number" min="0" max="99" step="0.5" value="${inputVal}"
+                                   onkeydown="if(event.key==='Enter') applyTeamPoints(${t.id})">
+                            <button class="btn btn-sm btn-green" onclick="applyTeamPoints(${t.id})">
+                                ${sub.validated ? '💾 Mettre à jour' : '✅ Valider la réponse'}
                             </button>
+                            ${sub.validated ? `<button class="btn btn-sm btn-red" onclick="cancelValidateSub(${t.id})">↩️ Annuler</button>` : ''}
                             <button class="btn btn-sm" onclick="unlockTeamSub(${t.id})">🔓 Déverrouiller l'équipe</button>
                         </div>
                     ` : '';
@@ -2379,30 +2408,56 @@
             renderCaseModal(c.day);
         };
 
-        window.toggleValidateSub = function(teamId) {
+        window.applyTeamPoints = function(teamId) {
             if (activeCaseDay === null) return;
             const c = state.cases[activeCaseDay - 1];
             const team = state.teams.find(t => t.id === teamId);
             const sub = c.submissions && c.submissions[String(teamId)];
             if (!team || !sub) return;
 
-            if (!sub.validated) {
-                const pts = c.isFriday ? 2 : 1;
-                sub.validated = true;
-                sub.pointsAwarded = pts;
-                team.score = (team.score || 0) + pts;
-                addHistory(`🏆 +${pts} pt${pts > 1 ? 's' : ''} pour ${team.icon} ${team.name} (Case ${c.day}) !`);
-                launchConfetti();
+            const inputEl = document.getElementById(`pts-input-${teamId}`);
+            const normalizedStr = inputEl ? String(inputEl.value).replace(',', '.') : '';
+            const rawVal = inputEl ? parseFloat(normalizedStr) : (c.isFriday ? 2 : 1);
+            const pts = Number.isFinite(rawVal) && rawVal >= 0 ? Math.round(rawVal * 100) / 100 : 0;
+
+            const prevPts = sub.validated ? Number(sub.pointsAwarded || 0) : 0;
+            const delta = Math.round((pts - prevPts) * 100) / 100;
+
+            sub.validated = true;
+            sub.pointsAwarded = pts;
+            team.score = Math.max(0, Math.round(((team.score || 0) + delta) * 100) / 100);
+
+            if (pts > 0) {
+                addHistory(`🏆 +${pts} pt${pts > 1 ? 's' : ''} attribué${pts > 1 ? 's' : ''} à ${team.icon} ${team.name} (Case ${c.day}).`);
+                if (delta > 0) launchConfetti();
+                toast(`${pts} point${pts > 1 ? 's' : ''} attribué${pts > 1 ? 's' : ''} à ${team.name} !`, "ok");
             } else {
-                const pts = sub.pointsAwarded || (c.isFriday ? 2 : 1);
-                sub.validated = false;
-                sub.pointsAwarded = 0;
-                team.score = Math.max(0, (team.score || 0) - pts);
-                addHistory(`↩️ -${pts} pt${pts > 1 ? 's' : ''} retiré${pts > 1 ? 's' : ''} à ${team.name} (Case ${c.day}).`);
+                addHistory(`❌ Réponse de ${team.icon} ${team.name} validée à 0 pt (Case ${c.day}).`);
+                toast(`Réponse de ${team.name} validée avec 0 point.`, "info");
             }
+
             persistState(c.day);
             renderAll();
             renderCaseModal(c.day);
+        };
+
+        window.cancelValidateSub = function(teamId) {
+            if (activeCaseDay === null) return;
+            const c = state.cases[activeCaseDay - 1];
+            const team = state.teams.find(t => t.id === teamId);
+            const sub = c.submissions && c.submissions[String(teamId)];
+            if (!team || !sub || !sub.validated) return;
+
+            const pts = Number(sub.pointsAwarded || 0);
+            sub.validated = false;
+            sub.pointsAwarded = 0;
+            team.score = Math.max(0, Math.round(((team.score || 0) - pts) * 100) / 100);
+
+            addHistory(`↩️ Validation annulée pour ${team.name} (Case ${c.day}${pts > 0 ? `, -${pts} pt${pts > 1 ? 's' : ''}` : ''}).`);
+            persistState(c.day);
+            renderAll();
+            renderCaseModal(c.day);
+            toast(`Validation annulée pour ${team.name}.`, "info");
         };
 
         window.unlockTeamSub = function(teamId) {
@@ -2413,8 +2468,8 @@
             if (!team || !sub) return;
 
             if (sub.validated) {
-                const pts = sub.pointsAwarded || (c.isFriday ? 2 : 1);
-                team.score = Math.max(0, (team.score || 0) - pts);
+                const pts = Number(sub.pointsAwarded || 0);
+                team.score = Math.max(0, Math.round(((team.score || 0) - pts) * 100) / 100);
             }
             delete c.submissions[String(teamId)];
             addHistory(`🔓 Réponse déverrouillée pour ${team.name} (Case ${c.day}).`);
@@ -2448,7 +2503,7 @@
         window.adjustManualScore = function(teamIdx, delta) {
             const t = state.teams[teamIdx];
             if (!t) return;
-            t.score = Math.max(0, (t.score || 0) + delta);
+            t.score = Math.max(0, Math.round(((t.score || 0) + delta) * 100) / 100);
             addHistory(`⚙️ Ajustement manuel : ${delta > 0 ? '+' : ''}${delta} pt pour ${t.name} (total : ${t.score}).`);
             persistMeta();
             renderAll();
