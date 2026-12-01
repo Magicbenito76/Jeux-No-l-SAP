@@ -1343,7 +1343,7 @@
 
             <div class="org-tabs">
                 <button id="tab-btn-teams" class="org-tab active" onclick="switchOrgTab('teams')">🔑 Codes, Membres & Scores</button>
-                <button id="tab-btn-history" class="org-tab" onclick="switchOrgTab('history')">📜 Historique & Options</button>
+                <button id="tab-btn-history" class="org-tab" onclick="switchOrgTab('history')">📜 Historique & Sauvegardes</button>
             </div>
 
             <!-- ONGLET 1 : ÉQUIPES, CODES, MEMBRES & PIN -->
@@ -1358,10 +1358,17 @@
                 </div>
             </div>
 
-            <!-- ONGLET 2 : HISTORIQUE & RÉINITIALISATION -->
+            <!-- ONGLET 2 : HISTORIQUE, SAUVEGARDES & RÉINITIALISATION -->
             <div id="org-tab-history" class="hidden">
                 <div id="org-history-list" class="hist-list"></div>
-                <div style="display:flex; justify-content:flex-end; margin-top:12px;">
+                <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-top:12px;">
+                    <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                        <button class="btn btn-sm" onclick="exportBackupJson()">💾 Télécharger sauvegarde (.json)</button>
+                        <label class="btn btn-sm" style="cursor:pointer;">
+                            📂 Restaurer sauvegarde
+                            <input type="file" accept=".json,application/json" class="hidden" onchange="importBackupJson(event)">
+                        </label>
+                    </div>
                     <button class="btn btn-red btn-sm" onclick="openResetModal()">🔄 Réinitialiser la progression</button>
                 </div>
             </div>
@@ -1614,7 +1621,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, collection, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, collection, doc, getDoc, getDocs, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         /* =========================================================
            1. DONNÉES INITIALES (3 ÉQUIPES & 15 DÉFIS)
@@ -1757,6 +1764,7 @@
         /* =========================================================
            2. ÉTAT LOCAL, PORTES OUVERTES & FIREBASE (1 DOC PAR CASE)
            ========================================================= */
+        const LOCAL_BACKUP_KEY = 'calendrier_avent_noel_backup_v2';
         let state = defaultState();
         let isOrg = false;
         let activeCaseDay = null;
@@ -1771,8 +1779,59 @@
         let metaDocRef = null;
         let casesColRef = null;
         let fbReady = false;
+        let initialRemoteChecked = false;
         let hasRemoteCases = false;
-        let casesSeeded = false;
+
+        function saveLocalBackup() {
+            try {
+                // Sauvegarde légère dans le navigateur (sans dupliquer les gros médias)
+                const lightState = {
+                    savedAt: Date.now(),
+                    organizerPin: state.organizerPin,
+                    teams: state.teams,
+                    history: state.history,
+                    casesMeta: state.cases.map(c => ({
+                        day: c.day,
+                        category: c.category,
+                        pointsInfo: c.pointsInfo || '',
+                        prompt: c.prompt,
+                        answer: c.answer,
+                        unlocked: Boolean(c.unlocked),
+                        revealed: Boolean(c.revealed),
+                        submissions: c.submissions || {}
+                    }))
+                };
+                localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(lightState));
+            } catch (e) {
+                // Ignorer si quota localStorage plein
+            }
+        }
+
+        function loadLocalBackup() {
+            try {
+                const raw = localStorage.getItem(LOCAL_BACKUP_KEY);
+                if (!raw) return false;
+                const parsed = JSON.parse(raw);
+                if (!parsed || !Array.isArray(parsed.teams)) return false;
+                mergeMeta(parsed);
+                if (Array.isArray(parsed.casesMeta)) {
+                    parsed.casesMeta.forEach((cm) => {
+                        const idx = Number(cm.day) - 1;
+                        if (idx >= 0 && idx < 15) {
+                            state.cases[idx] = {
+                                ...state.cases[idx],
+                                ...cm,
+                                day: idx + 1,
+                                isFriday: (idx + 1) % 5 === 0
+                            };
+                        }
+                    });
+                }
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
 
         function setEditSyncStatus(msg, isError = false) {
             const el = document.getElementById('edit-sync-status');
@@ -1816,23 +1875,25 @@
         }
 
         async function persistMeta() {
-            if (!fbReady || !currentUser || !metaDocRef) return false;
+            saveLocalBackup();
+            if (!fbReady || !currentUser || !metaDocRef || !initialRemoteChecked) return false;
             try {
                 await setDoc(metaDocRef, {
                     organizerPin: state.organizerPin,
                     teams: state.teams,
                     history: state.history
-                });
+                }, { merge: true });
                 return true;
             } catch (err) {
                 console.error("Erreur sauvegarde réglages Firestore:", err);
-                toast("Erreur de synchronisation des scores/réglages.", "err");
+                toast("⚠️ Erreur de synchronisation en ligne (sauvegardé localement).", "err");
                 return false;
             }
         }
 
         async function persistCase(day, showConfirm = false) {
-            if (!fbReady || !currentUser || !casesColRef) {
+            saveLocalBackup();
+            if (!fbReady || !currentUser || !casesColRef || !initialRemoteChecked) {
                 setEditSyncStatus("⚠️ Sauvegarde locale uniquement (hors ligne).", true);
                 return false;
             }
@@ -1872,12 +1933,13 @@
         }
 
         async function persistAllCases() {
-            if (!fbReady || !currentUser || !casesColRef) return;
+            if (!fbReady || !currentUser || !casesColRef || !initialRemoteChecked) return;
             await Promise.all(state.cases.map(c => persistCase(c.day)));
         }
 
         // Sauvegarde ciblée : réglages seuls, 1 case précise, ou tout ('ALL')
         async function persistState(target = null) {
+            saveLocalBackup();
             if (target === 'ALL') {
                 await Promise.all([persistMeta(), persistAllCases()]);
             } else if (typeof target === 'number') {
@@ -1922,18 +1984,45 @@
 
                 metaDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'christmas_advent_2026', 'state');
                 casesColRef = collection(db, 'artifacts', appId, 'public', 'data', 'christmas_advent_2026_cases');
-                fbReady = true;
 
-                // 1) Écoute des équipes, scores, PIN et historique
+                // Lecture initiale sécurisée AVANT toute écriture pour ne jamais écraser les données existantes
+                const [initMetaSnap, initCasesSnap] = await Promise.all([
+                    getDoc(metaDocRef),
+                    getDocs(casesColRef)
+                ]);
+
+                fbReady = true;
+                initialRemoteChecked = true;
+
+                if (initMetaSnap.exists()) {
+                    mergeMeta(initMetaSnap.data());
+                } else {
+                    await persistMeta();
+                }
+
+                if (!initCasesSnap.empty) {
+                    hasRemoteCases = true;
+                    initCasesSnap.forEach((docSnap) => {
+                        const m = docSnap.id.match(/^day_(\d+)$/);
+                        const fallbackIdx = m ? Number(m[1]) - 1 : -1;
+                        mergeSingleCase(docSnap.data(), fallbackIdx);
+                    });
+                } else {
+                    await persistAllCases();
+                }
+
+                saveLocalBackup();
+                renderAll();
+
+                // 1) Écoute temps réel des équipes, scores, PIN et historique
                 onSnapshot(metaDocRef, (snap) => {
                     dot.className = 'sync-dot ok';
                     txt.textContent = 'Synchro en direct';
                     if (snap.exists()) {
                         mergeMeta(snap.data());
+                        saveLocalBackup();
                         renderAll();
                         if (activeCaseDay !== null) renderCaseModal(activeCaseDay);
-                    } else {
-                        persistMeta();
                     }
                 }, (err) => {
                     console.error("Erreur onSnapshot meta:", err);
@@ -1941,25 +2030,21 @@
                     txt.textContent = 'Hors ligne';
                 });
 
-                // 2) Écoute des 15 cases indépendantes
+                // 2) Écoute temps réel des 15 cases indépendantes
                 onSnapshot(casesColRef, (querySnap) => {
                     dot.className = 'sync-dot ok';
                     txt.textContent = 'Synchro en direct';
-                    if (querySnap.empty) {
-                        if (!casesSeeded) {
-                            casesSeeded = true;
-                            persistAllCases();
-                        }
-                        return;
+                    if (!querySnap.empty) {
+                        hasRemoteCases = true;
+                        querySnap.forEach((docSnap) => {
+                            const m = docSnap.id.match(/^day_(\d+)$/);
+                            const fallbackIdx = m ? Number(m[1]) - 1 : -1;
+                            mergeSingleCase(docSnap.data(), fallbackIdx);
+                        });
+                        saveLocalBackup();
+                        renderAll();
+                        if (activeCaseDay !== null) renderCaseModal(activeCaseDay);
                     }
-                    hasRemoteCases = true;
-                    querySnap.forEach((docSnap) => {
-                        const m = docSnap.id.match(/^day_(\d+)$/);
-                        const fallbackIdx = m ? Number(m[1]) - 1 : -1;
-                        mergeSingleCase(docSnap.data(), fallbackIdx);
-                    });
-                    renderAll();
-                    if (activeCaseDay !== null) renderCaseModal(activeCaseDay);
                 }, (err) => {
                     console.error("Erreur onSnapshot cases:", err);
                     dot.className = 'sync-dot local';
@@ -2749,6 +2834,43 @@
             toast("Équipes, membres, codes et PIN enregistrés !", "ok");
         };
 
+        window.exportBackupJson = function() {
+            const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `sauvegarde_calendrier_noel_${new Date().toISOString().slice(0, 10)}.json`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+            toast("Sauvegarde complète téléchargée !", "ok");
+        };
+
+        window.importBackupJson = function(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                try {
+                    const parsed = JSON.parse(e.target.result);
+                    if (!parsed || !Array.isArray(parsed.teams) || !Array.isArray(parsed.cases)) {
+                        throw new Error("Format invalide");
+                    }
+                    mergeMeta(parsed);
+                    parsed.cases.forEach((c, idx) => mergeSingleCase(c, idx));
+                    addHistory("📂 Sauvegarde restaurée depuis un fichier .json.");
+                    await persistState('ALL');
+                    renderAll();
+                    toast("Sauvegarde restaurée et synchronisée en ligne !", "ok");
+                } catch (err) {
+                    toast("Fichier de sauvegarde invalide.", "err");
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = '';
+        };
+
         /* =========================================================
            7. PHOTOS INDÉPENDANTES (QUESTION + PIXÉLISATEUR / RÉPONSE)
            ========================================================= */
@@ -3213,6 +3335,7 @@
         }
 
         window.onload = function() {
+            loadLocalBackup();
             initSnow();
             setupAudioListeners();
             renderAll();
